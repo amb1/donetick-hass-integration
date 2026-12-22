@@ -1,7 +1,7 @@
 {
   "domain": "donetick",
   "name": "Donetick",
-  "version": "2.0.1-homelab6",
+  "version": "2.0.1-homelab7",
   "documentation": "https://github.com/donetick/donetick-hass-integration",
   "issue_tracker": "https://github.com/donetick/donetick-hass-integration/issues",
   "dependencies": [

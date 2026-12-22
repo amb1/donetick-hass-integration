@@ -16,7 +16,7 @@ from .api import DonetickApiClient, normalize_due_date
 from .user_mapping import completion_user
 from .frontend import async_setup_frontend
 from .completion_history import async_completed_occurrences
-from .action_selectors import async_setup_action_selectors, async_refresh_action_selectors, async_prepare_action_call
+from .action_selectors import async_setup_action_selectors, async_prepare_action_call
 from .recurrence import RECURRENCE_FIELDS, FREQUENCY_TYPES, WEEKDAYS, MONTHS, build_recurrence_payload
 from .task_properties import PROPERTY_FIELDS, apply_task_properties, validate_points, validate_priority, validate_reminders
 
@@ -653,8 +653,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
-        if hass.data[DOMAIN]:
-            await async_refresh_action_selectors(hass)
         
         # Remove services if this is the last config entry
         if not hass.data[DOMAIN]:

@@ -7,6 +7,30 @@ const FIELDS = new Set(['frequency', 'interval_unit', 'weekdays', 'week_pattern'
   'occurrences', 'months', 'day_of_month', 'schedule_time', 'schedule_from']);
 const INSTALLED = Symbol.for('donetick.action-editor.installed');
 const states = new WeakMap();
+// Choices come from an admin-only websocket command, not the shared service schema.
+const CHOICE_FIELDS = {task: true, config_entry_id: true, completed_by_ha_user: false,
+  completed_by_username: false, assigned_to_username: false};
+const choices = new WeakMap(); // hass.connection -> Promise of options
+
+export function applyChoices(control, options) {
+  if (!control.value?.action?.startsWith('donetick.') || !control.shadowRoot) return;
+  for (const selector of control.shadowRoot.querySelectorAll('ha-selector')) {
+    const key = selector.key;
+    if (!(key in CHOICE_FIELDS) || !Array.isArray(options?.[key])) continue;
+    if (selector.selector?.select?.options === options[key]) continue;
+    selector.selector = {select: {options: options[key], mode: 'dropdown', custom_value: CHOICE_FIELDS[key]}};
+  }
+}
+
+export function fillChoices(control) {
+  const hass = control.hass;
+  if (!hass?.callWS || !control.value?.action?.startsWith('donetick.')) return;
+  if (!choices.has(hass.connection)) {
+    // Non-admins get an error: leave the plain fields (task_id etc.) in place.
+    choices.set(hass.connection, hass.callWS({type: 'donetick/action_options'}).catch(() => null));
+  }
+  choices.get(hass.connection).then(options => { if (options) applyChoices(control, options); });
+}
 
 export function recurrenceFields(data = {}) {
   let kind = data.frequency_type;
@@ -117,7 +141,7 @@ export function installRecurrenceEditor(Control) {
     original?.call(this, changed);
     // HA internals can change independently of this integration. Fail open to
     // the complete native form if the optional enhancement is incompatible.
-    try { syncRecurrenceEditor(this); } catch {
+    try { fillChoices(this); syncRecurrenceEditor(this); } catch {
       const state = states.get(this);
       if (state) restoreRows(state);
     }
@@ -137,6 +161,7 @@ async function startup() {
       if (!control) return;
       try {
         installRecurrenceEditor(control.constructor);
+        fillChoices(control);
         syncRecurrenceEditor(control);
       } catch {
         const state = states.get(control);

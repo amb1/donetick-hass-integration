@@ -1,19 +1,16 @@
 """Searchable action choices, resolved within a single Donetick integration."""
 from collections import Counter
-from copy import copy, deepcopy
+from copy import copy
 
-from homeassistant.auth import EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED
-from homeassistant.const import EVENT_SERVICE_REGISTERED
+import voluptuous as vol
+from homeassistant.components import websocket_api
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.service import async_get_all_descriptions, async_set_service_schema
 
 from .const import CONF_USER_MAPPING, DOMAIN
 
 
-async def async_refresh_action_selectors(hass):
-    """Use scoped values because HA shares action descriptions across entries."""
-    # The schema is served to every logged-in user: list only HA users that have a
-    # Donetick mapping (the only valid choices) and never private tasks.
+async def async_get_action_options(hass):
+    """Return the dropdown choices per field, including private tasks (admin only)."""
     mapped = {user_id for entry_id in hass.data.get(DOMAIN, {})
               if (entry := hass.config_entries.async_get_entry(entry_id)) is not None
               for user_id in entry.data.get(CONF_USER_MAPPING, {})}
@@ -43,7 +40,7 @@ async def async_refresh_action_selectors(hass):
             name = (member.display_name or "").strip() or member.username
             assignees.append((value, name, member.username, label))
         for task in config["coordinator"].data or []:
-            if not task.is_active or task.is_private:
+            if not task.is_active:
                 continue
             assignee = usernames.get(task.assigned_to, "Anyone" if task.assigned_to is None else f"User #{task.assigned_to}")
             project = f" · Project #{task.project_id}" if task.project_id is not None else ""
@@ -64,34 +61,23 @@ async def async_refresh_action_selectors(hass):
     options = {"task": tasks, "completed_by_ha_user": ha_options,
                "completed_by_username": members, "assigned_to_username": assignee_options,
                "config_entry_id": integrations}
-    descriptions = await async_get_all_descriptions(hass)
-    for service, original in descriptions.get(DOMAIN, {}).items():
-        description = deepcopy(original)
-        for field, choices in options.items():
-            if field in description["fields"] and (choices or field != "completed_by_ha_user"):
-                selector = {"options": sorted(choices, key=lambda choice: choice["label"].casefold()),
-                            "mode": "dropdown"}
-                if field in ("task", "config_entry_id"):
-                    selector["custom_value"] = True
-                description["fields"][field]["selector"] = {"select": selector}
-        if description != original:
-            async_set_service_schema(hass, DOMAIN, service, description)
-            # Connected editors refresh cached action descriptions on this event.
-            hass.bus.async_fire(EVENT_SERVICE_REGISTERED, {"domain": DOMAIN, "service": service})
+    return {field: sorted(choices, key=lambda choice: choice["label"].casefold())
+            for field, choices in options.items()}
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "donetick/action_options"})
+@websocket_api.async_response
+async def _ws_action_options(hass, connection, msg):
+    """Serve the choices only to admins, instead of publishing them in the shared service schema."""
+    connection.send_result(msg["id"], await async_get_action_options(hass))
 
 
 async def async_setup_action_selectors(hass, entry):
-    """Keep task choices current after coordinator updates and entry reloads."""
-    async def refresh(_event=None):
-        await async_refresh_action_selectors(hass)
-
-    def schedule_refresh():
-        hass.async_create_task(refresh())
-
-    await refresh()
-    entry.async_on_unload(hass.data[DOMAIN][entry.entry_id]["coordinator"].async_add_listener(schedule_refresh))
-    for event in (EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED):
-        entry.async_on_unload(hass.bus.async_listen(event, refresh))
+    """Register the admin-only choices command once per HA process."""
+    if not hass.data.setdefault("donetick_action_options_ws", False):
+        websocket_api.async_register_command(hass, _ws_action_options)
+        hass.data["donetick_action_options_ws"] = True
 
 
 async def async_prepare_action_call(hass, call, resolve_entry):
