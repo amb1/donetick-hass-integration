@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
@@ -89,9 +89,22 @@ class DonetickMemberPointsNumber(CoordinatorEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the balance by adding or removing the difference."""
+        user_id = getattr(self._context, "user_id", None)
+        if user_id is not None:
+            user = await self.hass.auth.async_get_user(user_id)
+            if user is None or not user.is_active or not user.is_admin:
+                raise Unauthorized(context=self._context)
         if not float(value).is_integer() or value < 0:
             raise HomeAssistantError("Donetick points must be a non-negative whole number")
         member = self._current_member
+        if member is None:
+            raise HomeAssistantError("This Donetick member is no longer available")
+        try:
+            # Compute the change against the balance Donetick has now, not the cached one.
+            fresh = await self._client.async_get_circle_members()
+        except Exception as err:
+            raise HomeAssistantError(f"Could not read the current points balance: {err}") from err
+        member = next((m for m in fresh if m.user_id == self._user_id), None)
         if member is None:
             raise HomeAssistantError("This Donetick member is no longer available")
         delta = int(value) - max(0, member.points - member.points_redeemed)

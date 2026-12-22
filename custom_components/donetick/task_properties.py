@@ -9,7 +9,7 @@ def validate_points(value):
     """Accept an integer from YAML or the number selector without truncating it."""
     try:
         number = Decimal(str(value))
-        if not number.is_finite() or number < 0 or number != number.to_integral_value():
+        if not number.is_finite() or number < 0 or number > 1_000_000_000 or number != number.to_integral_value():
             raise ValueError()
     except (InvalidOperation, ValueError):
         raise ValueError("Points must be a non-negative whole number") from None

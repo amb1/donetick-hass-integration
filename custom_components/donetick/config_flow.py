@@ -1,5 +1,6 @@
 """Config flow for Donetick integration."""
 from typing import Any
+from urllib.parse import urlsplit
 import logging
 import voluptuous as vol
 import aiohttp
@@ -61,24 +62,32 @@ class DonetickConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             connection = {
                 CONF_URL: user_input[CONF_URL].strip().rstrip("/"),
-                CONF_TOKEN: user_input.get(CONF_TOKEN, "").strip() or entry.data[CONF_TOKEN],
+                CONF_TOKEN: user_input.get(CONF_TOKEN, "").strip(),
             }
-            try:
-                client = DonetickApiClient(
-                    connection[CONF_URL], connection[CONF_TOKEN],
-                    async_get_clientsession(self.hass),
-                )
-                await client.async_get_tasks()
-            except aiohttp.ClientResponseError as err:
-                errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
-            except (aiohttp.ClientError, TimeoutError):
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                errors["base"] = "unknown"
-            else:
-                return self.async_update_reload_and_abort(
-                    entry, data={**entry.data, **connection}, reason="reconfigure_successful"
-                )
+            if not connection[CONF_TOKEN]:
+                # Never send the stored token to a different scheme/host/port.
+                old, new = urlsplit(entry.data[CONF_URL]), urlsplit(connection[CONF_URL])
+                if (old.scheme, old.hostname, old.port) == (new.scheme, new.hostname, new.port):
+                    connection[CONF_TOKEN] = entry.data[CONF_TOKEN]
+                else:
+                    errors["base"] = "token_required"
+            if not errors:
+                try:
+                    client = DonetickApiClient(
+                        connection[CONF_URL], connection[CONF_TOKEN],
+                        async_get_clientsession(self.hass),
+                    )
+                    await client.async_get_tasks()
+                except aiohttp.ClientResponseError as err:
+                    errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
+                except (aiohttp.ClientError, TimeoutError):
+                    errors["base"] = "cannot_connect"
+                except Exception:  # pylint: disable=broad-except
+                    errors["base"] = "unknown"
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry, data={**entry.data, **connection}, reason="reconfigure_successful"
+                    )
 
         return self.async_show_form(
             step_id="reconfigure",

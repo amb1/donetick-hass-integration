@@ -332,7 +332,9 @@ class DonetickTodoListBase(CoordinatorEntity, TodoListEntity):
         )
         
         task_id = int(item.uid.split("--")[0])
+        # Only this call's context: HA keeps entity._context for a few seconds after a call.
         context = context if context is not None else getattr(self, "_context", None)
+        self._context = None
         
         try:
             if item.status == TodoItemStatus.COMPLETED:

@@ -41,6 +41,7 @@
     "error": {
       "cannot_connect": "Failed to connect to Donetick",
       "invalid_auth": "Invalid authentication",
+      "token_required": "Enter the API token when changing the server address",
       "unknown": "Unexpected error"
     }
   },

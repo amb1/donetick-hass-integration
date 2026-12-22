@@ -9,8 +9,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from .const import (DOMAIN, CONF_URL, CONF_TOKEN, CONF_SHOW_DUE_IN, CONF_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL,
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
+from .const import (CONF_USER_MAPPING, DOMAIN, CONF_URL, CONF_TOKEN, CONF_SHOW_DUE_IN, CONF_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL,
                     HISTORY_COMPLETED, HISTORY_PENDING_APPROVAL)
 from .api import DonetickApiClient, normalize_due_date
 from .user_mapping import completion_user
@@ -324,6 +324,24 @@ async def async_complete_task_service(hass: HomeAssistant, call: ServiceCall) ->
         response["due_date"] = entry.due_date.isoformat() if entry.due_date else None
     return response
 
+async def _authorize_caller(hass: HomeAssistant, entry: ConfigEntry, call: ServiceCall,
+                            performer: int | None = None, admin_only: bool = False) -> None:
+    """Let an HA user act only as an admin, or as the Donetick member mapped to them.
+
+    Calls without a user (automations, scripts) are written by admins and stay allowed.
+    """
+    user_id = getattr(call.context, "user_id", None)
+    if user_id is None:
+        return
+    user = await hass.auth.async_get_user(user_id)
+    if user is None or not user.is_active:
+        raise Unauthorized(context=call.context)
+    if user.is_admin:
+        return
+    if not admin_only and performer is not None and entry.data.get(CONF_USER_MAPPING, {}).get(user_id) == performer:
+        return
+    raise Unauthorized(context=call.context)
+
 async def async_complete_chore_service(hass: HomeAssistant, call: ServiceCall) -> None:
     """Complete a chore through the Full API and credit the member who did it."""
     entry = await _get_config_entry(hass, call.data.get("config_entry_id"))
@@ -333,6 +351,7 @@ async def async_complete_chore_service(hass: HomeAssistant, call: ServiceCall) -
     config = hass.data[DOMAIN][entry.entry_id]
     chore_id = call.data["task_id"]
     completed_by = call.data["completed_by"]
+    await _authorize_caller(hass, entry, call, performer=completed_by)
     await _validate_circle_member(config, completed_by)
 
     try:
@@ -518,6 +537,9 @@ async def async_skip_task_service(hass: HomeAssistant, call: ServiceCall) -> Non
     config = hass.data[DOMAIN][entry.entry_id]
     client = config["client"]
     coordinator = config["coordinator"]
+    await _authorize_caller(hass, entry, call, performer=completed_by)
+    if completed_by is not None:
+        await _validate_circle_member(config, completed_by)
 
     try:
         await client.async_skip_task(task_id, completed_by)
@@ -538,6 +560,7 @@ async def async_delete_history_service(hass: HomeAssistant, call: ServiceCall) -
         raise HomeAssistantError("No matching Donetick integration found for delete_history")
 
     config = hass.data[DOMAIN][entry.entry_id]
+    await _authorize_caller(hass, entry, call, admin_only=True)
     try:
         await config["client"].async_delete_task_history(task_id, history_id)
         _LOGGER.info("History entry %d of task %d deleted", history_id, task_id)
