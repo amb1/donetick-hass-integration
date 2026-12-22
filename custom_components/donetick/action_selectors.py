@@ -7,13 +7,18 @@ from homeassistant.const import EVENT_SERVICE_REGISTERED
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_get_all_descriptions, async_set_service_schema
 
-from .const import DOMAIN
+from .const import CONF_USER_MAPPING, DOMAIN
 
 
 async def async_refresh_action_selectors(hass):
     """Use scoped values because HA shares action descriptions across entries."""
+    # The schema is served to every logged-in user: list only HA users that have a
+    # Donetick mapping (the only valid choices) and never private tasks.
+    mapped = {user_id for entry_id in hass.data.get(DOMAIN, {})
+              if (entry := hass.config_entries.async_get_entry(entry_id)) is not None
+              for user_id in entry.data.get(CONF_USER_MAPPING, {})}
     users = [user for user in await hass.auth.async_get_users()
-             if user.is_active and not user.system_generated]
+             if user.is_active and not user.system_generated and user.id in mapped]
     names = [user.name or user.id for user in users]
     ha_options = [
         {"value": user.id, "label": (user.name or user.id)
@@ -38,7 +43,7 @@ async def async_refresh_action_selectors(hass):
             name = (member.display_name or "").strip() or member.username
             assignees.append((value, name, member.username, label))
         for task in config["coordinator"].data or []:
-            if not task.is_active:
+            if not task.is_active or task.is_private:
                 continue
             assignee = usernames.get(task.assigned_to, "Anyone" if task.assigned_to is None else f"User #{task.assigned_to}")
             project = f" · Project #{task.project_id}" if task.project_id is not None else ""
@@ -63,7 +68,7 @@ async def async_refresh_action_selectors(hass):
     for service, original in descriptions.get(DOMAIN, {}).items():
         description = deepcopy(original)
         for field, choices in options.items():
-            if field in description["fields"]:
+            if field in description["fields"] and (choices or field != "completed_by_ha_user"):
                 selector = {"options": sorted(choices, key=lambda choice: choice["label"].casefold()),
                             "mode": "dropdown"}
                 if field in ("task", "config_entry_id"):
