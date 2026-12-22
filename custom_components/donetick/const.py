@@ -17,7 +17,6 @@ DEFAULT_LABEL_NAMES = (
     "kinder",
     "schule",
     "fußball",
-    "wohnung",
     "privat",
     "arbeit",
     "musik",

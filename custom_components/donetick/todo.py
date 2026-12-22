@@ -252,6 +252,8 @@ class DonetickTodoListBase(CoordinatorEntity, TodoListEntity):
             attributes[attribute] = [
                 {"task_id": task.id, "name": task.name, "assigned_to": task.assigned_to,
                  "assignee_ids": task.assignee_ids or [],
+                 "created_by": task.created_by,  # homelab (reminder)
+                 "is_private": bool(task.is_private),  # homelab (reminder)
                  "description": task.description,
                  "priority": task.priority,
                  "labels": task.labels or [],
@@ -302,6 +304,11 @@ class DonetickTodoListBase(CoordinatorEntity, TodoListEntity):
                 project_id=project_id
             )
             _LOGGER.info("Created task '%s' in project %s with ID %d", item.summary, getattr(self, '_project_id', None), result.id)
+            if label_ids := self._create_label_ids():
+                try:
+                    await client.async_set_task_labels(result.id, label_ids)
+                except Exception as err:  # homelab: the description marker still keeps it in the list
+                    _LOGGER.warning("Task %d created, but label update failed: %s", result.id, err)
             
         except Exception as e:
             _LOGGER.error("Failed to create task '%s': %s", item.summary, e)
@@ -411,6 +418,10 @@ class DonetickTodoListBase(CoordinatorEntity, TodoListEntity):
         """Return description used when creating a task from this list (homelab hook)."""
         return description
 
+    def _create_label_ids(self) -> list[int]:
+        """Real label ids to set after creating a task (homelab hook)."""
+        return []
+
 
 class DonetickAllTasksList(DonetickTodoListBase):
     """Donetick All Tasks List entity."""
@@ -504,6 +515,9 @@ class DonetickLabelTasksList(DonetickTodoListBase):
 
     def _create_description(self, description: str | None) -> str | None:
         return ensure_description_label_marker(description, self._normalized_name)
+
+    def _create_label_ids(self) -> list[int]:
+        return [self._label_id] if self._label_id is not None else []
 
 
 # Keep the old class for backward compatibility

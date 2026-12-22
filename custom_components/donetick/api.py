@@ -4,6 +4,7 @@ import asyncio
 from datetime import date, datetime, time, timezone
 import json
 import re
+from zoneinfo import ZoneInfo
 from typing import List, Optional
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -341,6 +342,30 @@ class DonetickApiClient:
         except (KeyError, ValueError, json.JSONDecodeError) as err:
             _LOGGER.error("Error parsing Donetick create task response: %s", err)
             raise
+
+    async def async_set_task_labels(self, task_id: int, label_ids: List[int]) -> None:
+        """Set real labels (homelab): the external create API cannot, the editor API can."""
+        task = await self._async_get_editor_task(task_id)
+        if not task.get("updatedAt"):
+            raise ValueError("Task has no update timestamp; refresh before labelling")
+        payload = dict(task)
+        payload["labelsV2"] = [{"id": label_id} for label_id in label_ids]
+        meta = payload.get("frequencyMetadata")
+        if meta and re.fullmatch(r"\d\d:\d\d", meta.get("time") or ""):
+            # GET returns "HH:MM" but PUT validates a datetime: due day + clock in the task's timezone.
+            tz = ZoneInfo(meta.get("timezone") or "UTC")
+            due = datetime.fromisoformat(task["nextDueDate"].replace("Z", "+00:00")).astimezone(tz)
+            hour, minute = meta["time"].split(":")
+            payload["frequencyMetadata"] = {**meta, "time": due.replace(
+                hour=int(hour), minute=int(minute), second=0, microsecond=0).isoformat()}
+        if thing := task.get("thingChore"):
+            payload["thingTrigger"] = {"thingID": thing["thingId"], "triggerState": thing["triggerState"],
+                                       "condition": thing.get("condition", "")}
+        async with self._session.put(
+            f"{self._base_url}/api/v1/chores/",
+            headers=self._headers(), json=payload, timeout=API_TIMEOUT,
+        ) as response:
+            await self._raise_for_status(response, "label update")
 
     async def _raise_for_status(self, response, operation: str) -> None:
         """Expose known server permission errors without echoing proxy responses."""
